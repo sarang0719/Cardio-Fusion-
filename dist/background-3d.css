@@ -1,0 +1,9 @@
+/* Decorative 3D-inspired forms are kept behind all clinical content. */
+body{position:relative;isolation:isolate;overflow-x:hidden;background:radial-gradient(ellipse at 82% 25%,#e9f1ff 0,transparent 42%),#f7f9fd}
+body::before,body::after{content:"";position:fixed;pointer-events:none;z-index:-1;border-radius:50%;transform:rotate(-28deg);filter:saturate(.9)}
+body::before{width:380px;height:380px;right:-165px;top:12%;border:52px solid transparent;background:linear-gradient(#f7faff,#e9f1ff) padding-box,linear-gradient(125deg,#ffffffb8,#afc9ff8c 42%,#e6edffb5 67%,#91adf74d) border-box;box-shadow:inset 14px 18px 35px #a5c3fb40,inset -14px -18px 35px #fff,18px 32px 70px #7c9cde2b}
+body::after{width:170px;height:170px;left:18%;bottom:-90px;background:radial-gradient(circle at 30% 24%,#fff,#cddfff 46%,#96b4f9 90%);box-shadow:inset -16px -18px 30px #7295e647,0 18px 55px #7397dc30;opacity:.55}
+.intro{overflow:hidden}.intro::before{border-radius:55px;background:linear-gradient(145deg,#ffffff63,#6d99ff1c);box-shadow:inset 0 2px 4px #fff,inset -12px -12px 24px #789deb35,20px 26px 50px #5881da3b;transform:perspective(700px) rotateX(35deg) rotateY(-25deg) rotateZ(32deg)}
+.intro::after{background:linear-gradient(145deg,#ffffffb5,#b6d1ff55);box-shadow:inset 0 2px 4px #fff,inset -9px -9px 20px #8caef340,12px 22px 32px #6285ca33;transform:perspective(700px) rotateX(35deg) rotateY(25deg) rotateZ(-30deg)}
+.intro-symbol{position:relative;z-index:1;text-shadow:0 3px 0 #fff9,0 8px 12px #6f93d750;transform:rotate(-12deg)}
+@media(max-width:760px){body::before{width:230px;height:230px;right:-150px;border-width:35px}body::after{width:110px;height:110px;left:8%;bottom:-65px}}
