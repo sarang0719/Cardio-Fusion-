@@ -1,4 +1,5 @@
 """Local research-only API. No authentication or persistent patient data."""
+from functools import lru_cache
 from pathlib import Path
 import io, re, sys
 import joblib
@@ -34,10 +35,15 @@ class ClinicalInput(BaseModel):
     ca: int = Field(ge=0,le=3)
     thal: int
 
+@lru_cache(maxsize=1)
+def _load_artifact(path:str,mtime:float):
+    # mtime is part of the cache key, so retraining the model is picked up without a restart.
+    return joblib.load(path)
+
 def artifact():
     path=ROOT/'artifacts'/'clinical.joblib'
     if not path.exists(): raise HTTPException(503,'Train the model before requesting predictions.')
-    return joblib.load(path)
+    return _load_artifact(str(path),path.stat().st_mtime)
 
 @app.get('/api/model')
 def model_info():

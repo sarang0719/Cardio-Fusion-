@@ -6,4 +6,3 @@ hero.insertAdjacentHTML('beforeend','<div class="quick-grid"><a href="#ai"><span
 document.querySelector('#reportShortcut').addEventListener('click',()=>document.querySelector('[data-panel="report"]').click());
 document.querySelector('#ecgShortcut').addEventListener('click',()=>document.querySelector('[data-panel="ecg"]').click());
 fetch('/api/model').then(r=>{if(!r.ok)throw Error();document.querySelector('#heroModelStatus').textContent='Research model ready'}).catch(()=>{document.querySelector('#heroModelStatus').textContent='Start local server'});
-document.querySelector('#clinicalForm').addEventListener('submit',()=>{document.querySelector('#saved').textContent='Inputs remain in this page for review; they are not saved or sent to the AI form.'});
