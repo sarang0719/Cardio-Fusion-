@@ -2,6 +2,7 @@
 import io, os
 from urllib.parse import quote
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
 
 SCOPES=['https://www.googleapis.com/auth/spreadsheets']
 SHEETS_API='https://sheets.googleapis.com/v4/spreadsheets'
@@ -15,7 +16,13 @@ def build_workbook(sheets):
     for name,rows in sheets.items():
         ws=wb.create_sheet(name[:31])
         for row in rows: ws.append([_cell(v) for v in row])
-        for cell in ws[1] if ws.max_row else []: cell.font=cell.font.copy(bold=True)
+        # Text that starts with = would be stored as a formula; force every string to be plain text.
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value,str) and cell.value[:1] in ('=','+','-','@'):
+                    cell.data_type='s'
+        if ws.max_row:
+            for cell in ws[1]: cell.font=Font(bold=True)
     bio=io.BytesIO(); wb.save(bio); return bio.getvalue()
 
 def read_first_sheet(content):

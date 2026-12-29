@@ -64,6 +64,18 @@ def test_reception_to_doctor_to_patient_flow(env):
     assert doc.post(f"/api/clinic/visits/{first['visit_id']}/close",json={'outcome':'Clear'}).status_code==200
     assert doc.post(f"/api/clinic/visits/{first['visit_id']}/consult",json={'notes':'late note'}).status_code==409
 
+def test_same_name_and_phone_is_not_registered_twice(env):
+    admin=staff('admin','admin','admin123')
+    first=intake(admin,name='Geeta Shah',reason='Fever',create_login=False,phone='9811122233')
+    dup=admin.post('/api/clinic/intake',json={'name':'Geeta Shah','phone':'9811122233','reason':'Fever','doctor_id':doctor_id('DOC001')})
+    assert dup.status_code==409 and first['patient_code'] in dup.json()['detail']
+    # same name, different phone is a different person
+    other=admin.post('/api/clinic/intake',json={'name':'Geeta Shah','phone':'9000000009','reason':'Fever','doctor_id':doctor_id('DOC001')})
+    assert other.status_code==200
+    # an existing ID adds a visit without tripping the check
+    again=admin.post('/api/clinic/intake',json={'name':'Geeta Shah','phone':'9811122233','reason':'Cold and cough','doctor_id':doctor_id('DOC001'),'patient_code':first['patient_code']})
+    assert again.status_code==200
+
 def test_tests_department_upload_and_patient_view(env):
     admin=staff('admin','admin','admin123')
     v=intake(admin,name='Asha Rao',reason='Stomach pain')

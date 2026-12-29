@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from analysis import analyse_text, case_summary
 import clinic_sheets
-from portal import connect, csrf_guard, current_user, audit, utc_now, taken, hash_password
+from portal import connect, csrf_guard, current_user, audit, utc_now, clinic_now, CLINIC_TZ, taken, hash_password
 
 router=APIRouter(prefix='/api/clinic',dependencies=[Depends(csrf_guard)])
 
@@ -77,6 +77,9 @@ def create_intake(db,actor,data):
     if not doc: raise HTTPException(422,'Select a valid doctor.')
     code=(data.patient_code or '').strip()
     patient=patient_code_for(db,code) if code else None
+    if not patient and (data.phone or '').strip():
+        same=db.execute('SELECT patient_code FROM patients WHERE lower(name)=lower(?) AND phone=?',(data.name.strip(),data.phone.strip())).fetchone()
+        if same: raise HTTPException(409,f"This patient is already registered as {same['patient_code']}. Enter that patient ID to add a visit instead.")
     if not patient:
         code=code or new_patient_code(db)
         if taken(db,'patients',code,'patient_code'): raise HTTPException(409,'Patient ID already exists.')
@@ -227,7 +230,7 @@ def consult(visit_id:int,data:ConsultIn,cf_session:str|None=Cookie(default=None)
     with closing(connect()) as db:
         visit=load_visit(db,visit_id); check_visit_access(db,u,visit)
         if visit['status']=='Closed': raise HTTPException(409,'This visit is closed.')
-        line=f"[{now()[:16].replace('T',' ')} UTC] {data.notes.strip()}"
+        line=f"[{clinic_now().strftime('%Y-%m-%d %H:%M')} {CLINIC_TZ.key}] {data.notes.strip()}"
         notes=(visit['notes']+'\n' if visit['notes'] else '')+line
         db.execute("UPDATE visits SET notes=?,status=CASE WHEN status='Waiting' THEN 'With doctor' ELSE status END WHERE id=?",(notes,visit_id))
         audit(db,u['login'],'consultation_note',f'visit {visit_id}'); db.commit()

@@ -76,7 +76,7 @@ Roles and what each one does:
 
 | Role | Login | Does |
 |---|---|---|
-| Reception (admin) | `admin` | Registers arrivals with a reason from the list. "Chest pain", "Breathing difficulty" and "Fainting" are flagged as **Priority** and listed first. Imports arrivals from a spreadsheet. Adds doctors and department accounts. |
+| Reception (admin) | `admin` | Registers arrivals with a reason from the list. "Chest pain", "Breathing difficulty" and "Fainting" are flagged as **Priority** and listed first. A new patient with the same name and phone as an existing patient is refused, and the existing ID is shown. Imports arrivals from a spreadsheet. Adds doctors and department accounts. |
 | Doctor | doctor ID | Sees only their own queue and patients. Writes consultation notes, prescriptions, and test requests. Asks for a visit summary. Closes the visit as **Complete** or **Clear**; a visit cannot close while tests are pending. |
 | Department | department login | Sees requests for its own department (Pathology, Radiology, Cardiology, ...). Uploads a text PDF, PNG, JPG or CSV (5 MB max), or types the key results, or imports a results spreadsheet. |
 | Patient | patient ID (if reception created a login) | Sees their own reports with analysis, prescriptions, and visits. |

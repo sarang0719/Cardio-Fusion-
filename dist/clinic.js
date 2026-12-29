@@ -4,7 +4,22 @@
 const esc=v=>{const el=document.createElement('span');el.textContent=String(v??'');return el.innerHTML};
 const SEV={urgent:'Urgent',high:'High',watch:'Watch',normal:'Normal',info:'No values found'};
 const STATUS_HELP={'Waiting':'Waiting to see the doctor','With doctor':'With the doctor','Awaiting tests':'Waiting for test results','Ready for review':'Results in — doctor to review','Closed':'Closed'};
-const fmt=iso=>iso?iso.replace('T',' ').slice(0,16)+' UTC':'';
+let clinicTz='UTC', pendingFlash=null;
+const fmt=iso=>{
+  if(!iso)return '';
+  const d=new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso)?iso:iso+'Z');   // server stores naive UTC
+  if(isNaN(d))return iso;
+  try{return d.toLocaleString('en-GB',{timeZone:clinicTz,day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})+' '+clinicTz.split('/').pop().replace(/_/g,' ')}
+  catch{return d.toISOString()}
+};
+// Shows a message that survives the re-render that follows a successful save.
+function banner(msg,ok=true){return `<div class="${ok?'success':'error'}" role="${ok?'status':'alert'}">${esc(msg)}</div>`}
+// Names the first invalid field in plain words; returns null when the form is valid.
+function invalidMessage(form){
+  const el=form.querySelector(':invalid'); if(!el)return null;
+  const label=(el.closest('label')?.firstChild?.textContent||el.name||'a field').replace(/\s*\*\s*$/,'').trim();
+  return `Check "${label}": ${el.validationMessage}`;
+}
 
 async function call(path,opts={}){
   const headers={'X-Requested-With':'cardiofusion-web',...(opts.json?{'Content-Type':'application/json'}:{})};
@@ -30,7 +45,7 @@ function reportsHTML(reports,emptyText){
 }
 
 function field(label,inner){return `<label class="field">${label}${inner}</label>`}
-function flashIn(el,msg,ok=true){if(el)el.innerHTML=`<div class="${ok?'success':'error'}" role="${ok?'status':'alert'}">${esc(msg)}</div>`}
+function flashIn(el,msg,ok=true){if(el)el.innerHTML=banner(msg,ok)}
 function options(list,valueKey,labelFn,selected){return list.map(x=>`<option value="${esc(x[valueKey])}" ${String(x[valueKey])===String(selected)?'selected':''}>${esc(labelFn(x))}</option>`).join('')}
 
 // ---------- reception ----------
@@ -66,19 +81,20 @@ async function reception(root){
 
   root.querySelector('#intakeForm').onsubmit=async e=>{
     e.preventDefault(); const form=e.target;
-    if(!form.checkValidity()){form.reportValidity();return}
+    const bad=invalidMessage(form); if(bad){flashIn(root.querySelector('#intakeMsg'),bad,false);form.reportValidity();return}
     const v=Object.fromEntries(new FormData(form));
     const body={name:v.name.trim(),phone:v.phone||null,age:v.age?Number(v.age):null,sex:v.sex||null,patient_code:v.patient_code.trim()||null,reason:v.reason,details:v.details||'',doctor_id:Number(v.doctor_id),create_login:!!form.create_login.checked,password:v.password||null};
     try{
       const r=await call('/intake',{json:body});
-      flashIn(root.querySelector('#intakeMsg'),`Registered. Patient ID ${r.patient_code}. Priority: ${r.priority}.`);
-      if(window.Clinic&&window.Clinic.reload)window.Clinic.reload();
+      pendingFlash={ok:true,msg:`Registered. Patient ID ${r.patient_code}. Priority: ${r.priority}.`};
+      Clinic.reload();
     }catch(err){flashIn(root.querySelector('#intakeMsg'),err.message,false)}
   };
   root.querySelector('#importForm').onsubmit=async e=>{
     e.preventDefault(); const fd=new FormData(e.target);
     try{const r=await call('/intake/import',{form:fd});
-      flashIn(root.querySelector('#excelMsg'),`${r.created.length} arrival(s) registered.${r.errors.length?' Problems: '+r.errors.join(' '):''}`,r.errors.length===0);
+      pendingFlash={ok:r.errors.length===0,msg:`${r.created.length} arrival(s) registered.${r.errors.length?' Problems: '+r.errors.join(' '):''}`};
+      Clinic.reload();
     }catch(err){flashIn(root.querySelector('#excelMsg'),err.message,false)}
   };
   root.querySelector('#syncGoogle').onclick=async()=>{
@@ -86,8 +102,8 @@ async function reception(root){
     catch(err){flashIn(root.querySelector('#excelMsg'),err.message,false)}
   };
   root.querySelector('#deptForm').onsubmit=async e=>{
-    e.preventDefault(); const form=e.target; if(!form.checkValidity()){form.reportValidity();return}
-    try{await call('/departments',{json:Object.fromEntries(new FormData(form))});flashIn(root.querySelector('#deptMsg'),'Department account added.');if(window.Clinic)window.Clinic.reload()}
+    e.preventDefault(); const form=e.target; const bad=invalidMessage(form); if(bad){flashIn(root.querySelector('#deptMsg'),bad,false);form.reportValidity();return}
+    try{await call('/departments',{json:Object.fromEntries(new FormData(form))});pendingFlash={ok:true,msg:'Department account added.'};Clinic.reload()}
     catch(err){flashIn(root.querySelector('#deptMsg'),err.message,false)}
   };
 }
@@ -152,7 +168,7 @@ async function departmentView(root){
   root.querySelector('#reqList').innerHTML=reqs.length?reqs.map(r=>`<div class="item-row"><div class="avatar">✚</div><div class="row-main"><strong>${esc(r.test_type)} · ${esc(r.patient_name)} <small>${esc(r.patient_code)}</small></strong><small>${esc(r.note||'No note')} · visit: ${esc(r.visit_reason)}</small></div><button class="row-action" type="button" data-req="${r.id}" data-code="${esc(r.patient_code)}" data-type="${esc(r.test_type)}">Upload result</button></div>`).join(''):'<div class="empty">No open requests for your department.</div>';
   root.querySelectorAll('[data-req]').forEach(b=>b.onclick=()=>{const f=root.querySelector('#uploadForm');f.patient_code.value=b.dataset.code;f.test_type.value=b.dataset.type;f.request_id.value=b.dataset.req;f.title.focus();flashIn(root.querySelector('#uploadMsg'),`Uploading against request ${b.dataset.req}. Add the title and results.`)});
   root.querySelector('#uploadForm').onsubmit=async e=>{
-    e.preventDefault(); const form=e.target; if(!form.checkValidity()){form.reportValidity();return}
+    e.preventDefault(); const form=e.target; const bad=invalidMessage(form); if(bad){flashIn(root.querySelector('#uploadMsg'),bad,false);form.reportValidity();return}
     const fd=new FormData(form); if(!fd.get('request_id'))fd.delete('request_id');
     const file=form.file.files[0]; if(!file&&!String(fd.get('results')||'').trim()){flashIn(root.querySelector('#uploadMsg'),'Add the key results or attach a file.',false);return}
     try{const r=await call('/reports',{form:fd});
@@ -188,6 +204,7 @@ const Clinic={
     if(!el||!user)return;
     this._el=el; this._user=user;
     el.innerHTML='<section class="card clinic-card"><p class="small-label">Loading clinic workspace…</p></section>';
+    try{const c=await fetch('/api/portal/config',{credentials:'same-origin'}).then(r=>r.json());if(c.timezone)clinicTz=c.timezone}catch{}
     const root=document.createElement('div'); root.className='clinic-root';
     try{
       if(user.role==='admin')await reception(root);
@@ -195,7 +212,8 @@ const Clinic={
       else if(user.role==='department')await departmentView(root);
       else if(user.role==='patient')await patientView(root);
       else return;
-      el.innerHTML=''; el.append(root);
+      el.innerHTML=''; if(pendingFlash){el.insertAdjacentHTML('beforeend',banner(pendingFlash.msg,pendingFlash.ok));pendingFlash=null}
+      el.append(root);
     }catch(err){el.innerHTML=`<section class="card clinic-card"><div class="error">${esc(err.message)}</div></section>`}
   },
   reload(){if(this._el&&this._user)this.mount(this._el,this._user)},
