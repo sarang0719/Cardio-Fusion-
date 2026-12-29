@@ -37,6 +37,9 @@ app.include_router(demo_router)
 from portal import router as portal_router, init_db
 init_db()
 app.include_router(portal_router)
+from clinic import router as clinic_router, init_clinic
+init_clinic()
+app.include_router(clinic_router)
 
 class ClinicalInput(BaseModel):
     age: int = Field(ge=18,le=100)

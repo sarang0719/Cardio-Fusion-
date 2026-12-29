@@ -237,7 +237,7 @@ def add_patient(data:ReceptionPatient,cf_session:str|None=Cookie(default=None)):
 def appointments(cf_session:str|None=Cookie(default=None)):
     u=current_user(cf_session)
     sql='SELECT a.id,a.appointment_date,a.appointment_time,a.reason,a.status,p.name AS patient_name,p.patient_code,u.name AS doctor_name,d.specialty FROM appointments a JOIN patients p ON p.id=a.patient_id JOIN doctors d ON d.id=a.doctor_id JOIN users u ON u.id=d.user_id'
-    clause={'admin':('',()),'doctor':(' WHERE d.user_id=?',(u['id'],)),'patient':(' WHERE p.user_id=?',(u['id'],))}[u['role']]
+    clause={'admin':('',()),'doctor':(' WHERE d.user_id=?',(u['id'],)),'patient':(' WHERE p.user_id=?',(u['id'],))}.get(u['role'],(' WHERE 1=0',()))
     with closing(connect()) as db:return [dict(r) for r in db.execute(sql+clause[0]+' ORDER BY a.appointment_date,a.appointment_time',clause[1])]
 
 @router.post('/appointments')

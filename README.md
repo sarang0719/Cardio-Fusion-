@@ -34,6 +34,8 @@ Open http://127.0.0.1:8000.
 | `CARDIOFUSION_DEMO=1` | Seed fictional demo accounts and show their passwords. Off by default. |
 | `CF_ADMIN_PASSWORD=...` | Outside demo mode, create the reception `admin` account with this password (only if no admin exists yet). |
 | `CF_HTTPS=1` | Production mode behind a TLS-terminating proxy: `Secure` session cookies, HSTS, and redirect of plain HTTP to HTTPS. |
+| `GOOGLE_SHEET_ID=...` | Optional. Spreadsheet to mirror the clinic records into (see below). |
+| `GOOGLE_SERVICE_ACCOUNT_FILE=/path/key.json` | Optional. Service-account key with edit access to that sheet. Sync is disabled (503) until both are set. |
 | `CLINIC_TIMEZONE=Asia/Kolkata` | Timezone used for "today" and "now" booking checks. Defaults to `Asia/Kolkata`; change it to your clinic's zone. Sessions always use UTC. |
 
 ## What the portal does
@@ -68,6 +70,47 @@ The trained model is **not** included in the repository, so the AI analysis repo
 
 Limitations shown in the app: the model has not been externally validated or calibrated, and it is not a diagnosis or a predictor of future events.
 
+## Clinic workflow
+
+Roles and what each one does:
+
+| Role | Login | Does |
+|---|---|---|
+| Reception (admin) | `admin` | Registers arrivals with a reason from the list. "Chest pain", "Breathing difficulty" and "Fainting" are flagged as **Priority** and listed first. Imports arrivals from a spreadsheet. Adds doctors and department accounts. |
+| Doctor | doctor ID | Sees only their own queue and patients. Writes consultation notes, prescriptions, and test requests. Asks for a visit summary. Closes the visit as **Complete** or **Clear**; a visit cannot close while tests are pending. |
+| Department | department login | Sees requests for its own department (Pathology, Radiology, Cardiology, ...). Uploads a text PDF, PNG, JPG or CSV (5 MB max), or types the key results, or imports a results spreadsheet. |
+| Patient | patient ID (if reception created a login) | Sees their own reports with analysis, prescriptions, and visits. |
+
+Flow: reception registers the patient and reason → the doctor sees the visit in the queue → the doctor requests a test → the department uploads the result → the report is analysed and the visit moves to *Ready for review* → the doctor reviews and closes the visit.
+
+### Results analysis
+
+Each report is analysed with fixed, guideline-based rules (for example total cholesterol at or above 240 mg/dL, troponin above 0.04 ng/mL, or "ST elevation" in report wording). The analyser returns a level (urgent, high, watch, normal), the values it found, and a plain *what to do* list. Negated phrases such as "no stenosis" are not flagged.
+
+This is decision support, **not** a trained model and **not** a diagnosis. Anything it returns must be reviewed by a clinician. It does not read images, and a scanned PDF with no text layer is stored but not analysed.
+
+### Excel and Google Sheets
+
+- **Export:** *Reception → Export records (.xlsx)* writes one workbook with Visits, Patients, Reports, Requests, Prescriptions and Doctors sheets. Open it in Excel or upload it to Google Drive.
+- **Reception import:** download the intake template and fill in one row per arrival. A blank Patient ID creates a new patient; a known ID adds a visit. Rows with an unknown doctor code are reported and skipped.
+- **Department import:** a sheet with the columns `Patient ID`, `Test type`, `Title`, `Results`.
+- **Google Sheets sync:** set `GOOGLE_SHEET_ID` and `GOOGLE_SERVICE_ACCOUNT_FILE`, share the sheet with the service account's email, then press *Sync to Google Sheets*. Each sheet tab is overwritten with the current records.
+
+> **Privacy:** syncing sends patient names, contact details, and report text to Google. Use it only where your organisation allows that. Nothing is synced automatically.
+
+## Research model and PICO
+
+The project is "AI-driven multimodal predictive analytics for cardiovascular disease risk". Status against the PICO:
+
+| PICO element | Status in this repository |
+|---|---|
+| Problem: low accuracy from imbalanced data and few features | Partly addressed. The training script evaluates several models on the Cleveland data. No imbalance handling is in place yet. |
+| Intervention: TabTransformer, GNN, CatBoost/XGBoost, ensemble, SMOTE-ADASYN | CatBoost, XGBoost and a stacking ensemble are implemented. **TabTransformer, GNN and SMOTE-ADASYN are not implemented.** |
+| Comparison: CNN-LSTM, XGBoost, CatBoost, gradient boosting | XGBoost, CatBoost and gradient boosting are compared. **CNN-LSTM is not implemented.** |
+| Outcome: accuracy, early detection, interpretability, decision support | Accuracy and calibration metrics are reported. The clinic analyser gives rule-based decision support. No interpretability method is implemented yet. |
+
+"Implemented" means the code runs. Clinical validation has not been done.
+
 ## Deployment
 
 Do not expose the demo configuration. For a real deployment:
@@ -101,6 +144,8 @@ These items are needed before any real use and are outside what this prototype c
 - Clinical validation, regulatory review, and integration with a hospital record system.
 - Audit log retention and export policies.
 - The ECG preview does not validate sampling rate or signal quality; no ECG inference is provided.
-- The "TabTransformer", "GNN", and "CNN–LSTM" paths shown on the research page are planned, not implemented.
+- The "TabTransformer", "GNN", "CNN–LSTM" and SMOTE-ADASYN methods from the PICO are planned, not implemented.
+- The Google Sheets sync is untested against a live sheet in this environment; the request shape is covered by a fake-session test.
+- Report analysis reads text only. Scanned images and handwriting need a separate OCR step.
 
 This prototype has no verified medical validation and is not a medical device.
