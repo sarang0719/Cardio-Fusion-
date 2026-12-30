@@ -207,3 +207,153 @@ def test_case_summary_describes_what_happened(env):
     text=' '.join(summary['timeline'])
     assert 'priority case' in text and 'Breathless' in text and 'Echo' in text and summary['worst_finding']=='high'
     assert 'not a diagnosis' in summary['disclaimer']
+
+# ---------- OCR, AI explanation and Google Sheets error handling ----------
+import json, shutil
+import requests as _requests
+import ocr, ai_explain
+
+def _text_png(lines):
+    from PIL import Image, ImageDraw, ImageFont
+    img=Image.new('RGB',(1400,120+60*len(lines)),'white'); draw=ImageDraw.Draw(img)
+    font=ImageFont.load_default(size=44)
+    for i,line in enumerate(lines): draw.text((40,40+60*i),line,fill='black',font=font)
+    buf=io.BytesIO(); img.save(buf,'PNG'); return buf.getvalue()
+
+def _scanned_pdf(png):
+    import pymupdf
+    doc=pymupdf.open(); page=doc.new_page(width=600,height=300)
+    page.insert_image(pymupdf.Rect(20,20,580,280),stream=png)   # image only: no text layer
+    return doc.tobytes()
+
+needs_tesseract=pytest.mark.skipif(not ocr.available(),reason='tesseract is not installed')
+
+@needs_tesseract
+def test_photo_of_report_is_read_by_ocr(env):
+    admin=staff('admin','admin','admin123')
+    v=intake(admin,name='Usha Pillai',reason='Cold and cough')
+    lab=staff('department','LAB01','lab-pass-123')
+    png=_text_png(['Total cholesterol 262 mg/dL','LDL cholesterol 178 mg/dL'])
+    r=lab.post('/api/clinic/reports',data={'patient_code':v['patient_code'],'test_type':'Blood test','title':'Photo of lipid report'},
+               files={'file':('report.png',png,'image/png')})
+    assert r.status_code==200,r.text
+    analysis=r.json()['analysis']
+    params={f['parameter'] for f in analysis['findings']}
+    assert {'Total cholesterol','LDL cholesterol'} <= params,analysis
+    assert analysis['overall'] in ('high','urgent')
+
+@needs_tesseract
+def test_scanned_pdf_without_text_layer_is_read(env):
+    admin=staff('admin','admin','admin123')
+    v=intake(admin,name='Mohan Das',reason='Injury')
+    lab=staff('department','LAB01','lab-pass-123')
+    pdf=_scanned_pdf(_text_png(['Troponin I 0.9 ng/mL']))
+    r=lab.post('/api/clinic/reports',data={'patient_code':v['patient_code'],'test_type':'Blood test','title':'Scanned troponin'},
+               files={'file':('scan.pdf',pdf,'application/pdf')})
+    assert r.status_code==200,r.text
+    assert r.json()['analysis']['overall']=='urgent'
+
+def test_ocr_missing_gives_clear_note(env,monkeypatch):
+    monkeypatch.setattr(ocr,'available',lambda:False)
+    admin=staff('admin','admin','admin123')
+    v=intake(admin,name='Lalita Joshi',reason='Fever')
+    lab=staff('department','LAB01','lab-pass-123')
+    r=lab.post('/api/clinic/reports',data={'patient_code':v['patient_code'],'test_type':'Other','title':'Scan copy'},
+               files={'file':('scan.png',b'\x89PNG fake','image/png')})
+    assert r.status_code==200,r.text
+    assert 'tesseract' in r.json()['analysis']['notice']
+
+def test_ai_explanation_is_off_by_default(env,monkeypatch):
+    monkeypatch.delenv('CF_AI_ANALYSIS',raising=False); monkeypatch.delenv('ANTHROPIC_API_KEY',raising=False)
+    class Boom:
+        def post(self,*a,**k): raise AssertionError('no external call expected')
+    assert ai_explain.explain('Total cholesterol 240 mg/dL','x',session=Boom()) == ('','')
+
+def test_ai_explanation_when_enabled(env,monkeypatch):
+    monkeypatch.setenv('CF_AI_ANALYSIS','1'); monkeypatch.setenv('ANTHROPIC_API_KEY','test-key-not-real')
+    sent={}
+    class Resp:
+        def raise_for_status(self): pass
+        def json(self): return {'content':[{'type':'text','text':'Cholesterol is high. Discuss treatment with the doctor.'}]}
+    class Session:
+        def post(self,url,headers=None,json=None,timeout=None):
+            sent.update(url=url,headers=headers,body=json); return Resp()
+    text,note=ai_explain.explain('Total cholesterol: 262 mg/dL','High',session=Session())
+    assert 'Cholesterol is high' in text and note==''
+    assert sent['headers']['x-api-key']=='test-key-not-real' and 'Patient' not in json_dumps_safe(sent['body'])
+    admin=staff('admin','admin','admin123')
+    v=intake(admin,name='Rekha Nair',reason='Fever')
+    monkeypatch.setattr(ai_explain,'requests',type('R',(),{'post':Session().post}))
+    lab=staff('department','LAB01','lab-pass-123')
+    r=lab.post('/api/clinic/reports',data={'patient_code':v['patient_code'],'test_type':'Blood test','title':'Lipids','results':'Total cholesterol: 262 mg/dL'})
+    assert r.status_code==200 and 'Cholesterol is high' in r.json()['analysis']['ai_explanation']
+
+def json_dumps_safe(obj):
+    return json.dumps(obj)
+
+def test_ai_failure_keeps_rule_result(env,monkeypatch):
+    monkeypatch.setenv('CF_AI_ANALYSIS','1'); monkeypatch.setenv('ANTHROPIC_API_KEY','test-key-not-real')
+    class Down:
+        def post(self,*a,**k): raise _requests.ConnectionError('offline')
+    text,note=ai_explain.explain('Total cholesterol: 262 mg/dL','High',session=Down())
+    assert text=='' and 'unavailable' in note
+
+def _key_file(tmp_path):
+    path=tmp_path/'key.json'
+    path.write_text(json.dumps({'client_email':'reports@clinic-project.iam.gserviceaccount.com','type':'service_account'}))
+    return str(path)
+
+def _http_error(status):
+    class Resp:
+        status_code=status
+        def raise_for_status(self): pass
+    r=_requests.Response(); r.status_code=status
+    return _requests.HTTPError(f'{status}',response=r)
+
+def test_google_403_names_the_service_account(env,tmp_path):
+    import clinic_sheets
+    class Denied:
+        def get(self,*a,**k):
+            class R:
+                def raise_for_status(self_inner): raise _http_error(403)
+            return R()
+    with pytest.raises(clinic_sheets.SheetsError) as info:
+        clinic_sheets.check_connection(sheet_id='SHEET',credentials_file=_key_file(tmp_path),session=Denied())
+    assert 'reports@clinic-project' in str(info.value) and 'Editor' in str(info.value)
+
+def test_google_404_names_the_sheet_id(env,tmp_path):
+    import clinic_sheets
+    class Missing:
+        def get(self,*a,**k):
+            class R:
+                def raise_for_status(self_inner): raise _http_error(404)
+            return R()
+    with pytest.raises(clinic_sheets.SheetsError) as info:
+        clinic_sheets.push_to_google({'Visits':[['a']]},sheet_id='WRONG',credentials_file=_key_file(tmp_path),session=Missing())
+    assert 'GOOGLE_SHEET_ID' in str(info.value)
+
+def test_google_connection_check_reports_tabs(env,tmp_path):
+    import clinic_sheets
+    class Ok:
+        def get(self,url,params=None):
+            class R:
+                def raise_for_status(self_inner): pass
+                def json(self_inner): return {'properties':{'title':'Hospital records'},'sheets':[{'properties':{'title':'Visits'}}]}
+            return R()
+    out=clinic_sheets.check_connection(sheet_id='SHEET',credentials_file=_key_file(tmp_path),session=Ok())
+    assert out['title']=='Hospital records' and out['tabs']==['Visits'] and out['service_account'].startswith('reports@')
+
+def test_google_status_endpoint_when_unconfigured(env,monkeypatch):
+    monkeypatch.delenv('GOOGLE_SHEET_ID',raising=False); monkeypatch.delenv('GOOGLE_SERVICE_ACCOUNT_FILE',raising=False)
+    admin=staff('admin','admin','admin123')
+    out=admin.get('/api/clinic/sync/google/status').json()
+    assert out['configured'] is False and 'GOOGLE_SHEET_ID' in out['error']
+
+def test_google_key_rejection_is_a_readable_error(env,tmp_path):
+    import clinic_sheets
+    from google.auth.exceptions import RefreshError
+    class Rejected:
+        def get(self,*a,**k): raise RefreshError('invalid_grant: Invalid grant: account not found')
+    with pytest.raises(clinic_sheets.SheetsError) as info:
+        clinic_sheets.check_connection(sheet_id='SHEET',credentials_file=_key_file(tmp_path),session=Rejected())
+    assert 'rejected the service account key' in str(info.value) and 'invalid_grant' in str(info.value)

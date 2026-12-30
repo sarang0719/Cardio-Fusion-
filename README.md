@@ -63,7 +63,8 @@ The trained model is **not** included in the repository, so the AI analysis repo
 2. Run:
 
    ```sh
-   python train_engine.py path/to/processed.cleveland.data
+   python train_engine.py                                  # downloads the UCI file (needs archive.ics.uci.edu)
+   python train_engine.py path/to/processed.cleveland.data # or use a copy you already have
    ```
 
    This writes `artifacts/clinical.joblib` and `artifacts/metrics.json`. The page then shows held-out metrics for each model. Those numbers come from one small older dataset and are not external validation.
@@ -87,16 +88,38 @@ Flow: reception registers the patient and reason → the doctor sees the visit i
 
 Each report is analysed with fixed, guideline-based rules (for example total cholesterol at or above 240 mg/dL, troponin above 0.04 ng/mL, or "ST elevation" in report wording). The analyser returns a level (urgent, high, watch, normal), the values it found, and a plain *what to do* list. Negated phrases such as "no stenosis" are not flagged.
 
-This is decision support, **not** a trained model and **not** a diagnosis. Anything it returns must be reviewed by a clinician. It does not read images, and a scanned PDF with no text layer is stored but not analysed.
+This is decision support, **not** a trained model and **not** a diagnosis. Anything it returns must be reviewed by a clinician. Photos and scanned files are read with OCR when tesseract is installed (see below). If no text can be read, the file is stored and the page says so.
 
 ### Excel and Google Sheets
 
 - **Export:** *Reception → Export records (.xlsx)* writes one workbook with Visits, Patients, Reports, Requests, Prescriptions and Doctors sheets. Open it in Excel or upload it to Google Drive.
 - **Reception import:** download the intake template and fill in one row per arrival. A blank Patient ID creates a new patient; a known ID adds a visit. Rows with an unknown doctor code are reported and skipped.
 - **Department import:** a sheet with the columns `Patient ID`, `Test type`, `Title`, `Results`.
-- **Google Sheets sync:** set `GOOGLE_SHEET_ID` and `GOOGLE_SERVICE_ACCOUNT_FILE`, share the sheet with the service account's email, then press *Sync to Google Sheets*. Each sheet tab is overwritten with the current records.
+- **Google Sheets sync:** set `GOOGLE_SHEET_ID` and `GOOGLE_SERVICE_ACCOUNT_FILE`. Share the sheet with the service account's email as **Editor**, and enable the Google Sheets API for the key's project. Press *Test Google connection* first: it names the exact problem (sheet not shared, wrong ID, rejected key). Then *Sync to Google Sheets* overwrites each tab with the current records.
 
 > **Privacy:** syncing sends patient names, contact details, and report text to Google. Use it only where your organisation allows that. Nothing is synced automatically.
+
+### Reading scanned reports (OCR)
+
+Photos and scanned PDFs are read with the **tesseract** OCR engine. Install it on the server:
+
+```bash
+sudo apt-get install -y tesseract-ocr
+```
+
+Without it, the upload is still stored and the page says that OCR is missing. Recognition quality depends on scan quality. Always check the recognised values against the original file.
+
+### AI explanation (optional)
+
+Set these to add a plain-language explanation to each report, written by a Claude model:
+
+| Variable | Purpose |
+|---|---|
+| `CF_AI_ANALYSIS=1` | Turns the feature on. Off by default. |
+| `ANTHROPIC_API_KEY=...` | API key. Required with the flag above. |
+| `CF_AI_MODEL=claude-sonnet-5-6` | Optional model override. |
+
+**Privacy:** when enabled, the report text and the rule-based summary are sent to Anthropic. Patient names and IDs are not sent. Only enable this where your organisation allows that data to leave the server. If the service is unavailable, the rule-based result still applies.
 
 ## Research model and PICO
 
@@ -146,6 +169,7 @@ These items are needed before any real use and are outside what this prototype c
 - The ECG preview does not validate sampling rate or signal quality; no ECG inference is provided.
 - The "TabTransformer", "GNN", "CNN–LSTM" and SMOTE-ADASYN methods from the PICO are planned, not implemented.
 - The Google Sheets sync is untested against a live sheet in this environment; the request shape is covered by a fake-session test.
-- Report analysis reads text only. Scanned images and handwriting need a separate OCR step.
+- OCR accuracy depends on scan quality, and handwriting is not reliable.
+- The AI explanation has not been checked against clinical reviewers.
 
 This prototype has no verified medical validation and is not a medical device.

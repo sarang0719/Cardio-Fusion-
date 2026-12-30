@@ -64,7 +64,7 @@ def _load_artifact(path:str,mtime:float):
 ARTIFACT=ROOT/'artifacts'/'clinical.joblib'
 
 def artifact():
-    if not ARTIFACT.exists(): raise HTTPException(503,'The research model has not been trained yet. Run: python train_engine.py path/to/processed.cleveland.data')
+    if not ARTIFACT.exists(): raise HTTPException(503,'The research model has not been trained yet. Run: python train_engine.py (downloads the UCI file) or python train_engine.py path/to/processed.cleveland.data')
     return _load_artifact(str(ARTIFACT),ARTIFACT.stat().st_mtime)
 
 @app.get('/api/model')

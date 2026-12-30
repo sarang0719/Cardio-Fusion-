@@ -11,7 +11,7 @@ from fastapi.responses import Response as RawResponse
 from pydantic import BaseModel, Field
 
 from analysis import analyse_text, case_summary
-import clinic_sheets
+import ai_explain, clinic_sheets, ocr
 from portal import connect, csrf_guard, current_user, audit, utc_now, clinic_now, CLINIC_TZ, taken, hash_password
 
 router=APIRouter(prefix='/api/clinic',dependencies=[Depends(csrf_guard)])
@@ -288,7 +288,7 @@ def requests_list(cf_session:str|None=Cookie(default=None)):
         return [dict(r) for r in rows]
 
 def _store_report(db,u,patient,test_type,title,results,request,upload):
-    content=None; filename=None; mime=None; pdf_text=''
+    content=None; filename=None; mime=None; pdf_text=''; ocr_note=''
     if upload is not None:
         name=(upload.filename or 'upload').lower()
         ext=next((e for e in ALLOWED_UPLOADS if name.endswith(e)),None)
@@ -303,16 +303,26 @@ def _store_report(db,u,patient,test_type,title,results,request,upload):
                     if len(doc)>30: raise HTTPException(413,'PDF has more than 30 pages.')
                     pdf_text='\n'.join(p.get_text() for p in doc)
             except HTTPException: raise
-            except Exception: raise HTTPException(400,'Unable to read this PDF. Use a text-based PDF or type the results.')
+            except Exception: raise HTTPException(400,'Unable to read this PDF. Use a PDF, image or CSV file, or type the results.')
+            if not pdf_text.strip():
+                pdf_text,ocr_note=ocr.extract(content,mime)   # scanned PDF: read the page images
         elif ext=='.csv':
             pdf_text=content.decode('utf-8','replace')[:20000]
+        else:
+            pdf_text,ocr_note=ocr.extract(content,mime)       # photo or scan of a report
     if not results.strip() and not pdf_text.strip() and content is None:
         raise HTTPException(422,'Add the results as text or attach a file.')
-    analysis=analyse_text(results+'\n'+pdf_text)
-    if upload is not None and not pdf_text.strip() and not results.strip():
-        analysis['summary']='The file was stored, but it has no typed or readable text. Results must be read by a clinician.'
-    if upload is not None and mime and mime.startswith('image/'):
-        analysis['next_steps'].append('Images are not read automatically. Type the key values into the results box for analysis.')
+    text=(results+'\n'+pdf_text).strip()
+    analysis=analyse_text(text)
+    if upload is not None and not text:
+        analysis['summary']='The file was stored, but no text could be read from it. A clinician must read the report.'
+    if ocr_note:
+        analysis['notice']=ocr_note
+    ai_text,ai_note=ai_explain.explain(text,analysis['summary'])
+    if ai_text:
+        analysis['ai_explanation']=ai_text; analysis['ai_model']=ai_explain.MODEL
+    if ai_note:
+        analysis['ai_note']=ai_note
     cur=db.execute('INSERT INTO reports(patient_id,visit_id,request_id,test_type,title,department,uploaded_by,uploaded_at,results,filename,mime,content,analysis) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                    (patient['id'],request['visit_id'] if request else None,request['id'] if request else None,test_type,title,u['name'],u['login'],now(),results.strip(),filename,mime,content,json.dumps(analysis)))
     if request is not None:
@@ -459,6 +469,15 @@ def intake_import(file:UploadFile=File(...),cf_session:str|None=Cookie(default=N
         db.commit()
     return {'created':created,'errors':errors}
 
+@router.get('/sync/google/status')
+def sync_google_status(cf_session:str|None=Cookie(default=None)):
+    """Checks access to the configured spreadsheet without writing anything."""
+    current_user(cf_session,{'admin'})
+    try:
+        return {'configured':True,**clinic_sheets.check_connection()}
+    except clinic_sheets.SheetsError as exc:
+        return {'configured':'not configured' not in str(exc),'error':str(exc)}
+
 @router.post('/sync/google')
 def sync_google(cf_session:str|None=Cookie(default=None)):
     u=current_user(cf_session,{'admin'})
@@ -466,8 +485,9 @@ def sync_google(cf_session:str|None=Cookie(default=None)):
         sheets=export_sheets(db)
     try:
         result=clinic_sheets.push_to_google(sheets)
-    except RuntimeError as exc: raise HTTPException(503,str(exc))
-    except Exception: raise HTTPException(502,'Google Sheets could not be updated. Check the sheet ID, the service account and that the sheet is shared with it.')
+    except clinic_sheets.SheetsError as exc:
+        status=503 if 'not configured' in str(exc) else 502
+        raise HTTPException(status,str(exc))
     with closing(connect()) as db:
         audit(db,u['login'],'google_sheets_synced',', '.join(f'{k} {v}' for k,v in result['rows'].items())); db.commit()
     return result

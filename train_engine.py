@@ -1,8 +1,7 @@
 """Train and evaluate models on the UCI Cleveland dataset; no patient data is stored."""
-import argparse, json, os
+import argparse, json
 from pathlib import Path
 import joblib
-import numpy as np
 import pandas as pd
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -46,5 +45,19 @@ def run(path):
     (ROOT/'artifacts'/'metrics.json').write_text(json.dumps({k:v for k,v in artifact.items() if k != 'models'}, indent=2))
     print(json.dumps(metrics, indent=2))
 
+UCI_URL = 'https://archive.ics.uci.edu/ml/machine-learning-databases/heart-disease/processed.cleveland.data'
+
+def download(dest):
+    """Fetch the official UCI file. Needs network access to archive.ics.uci.edu."""
+    import requests
+    resp = requests.get(UCI_URL, timeout=60); resp.raise_for_status()
+    dest.parent.mkdir(exist_ok=True); dest.write_bytes(resp.content)
+    return dest
+
 if __name__ == '__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('dataset'); args=parser.parse_args(); run(args.dataset)
+    parser=argparse.ArgumentParser(description='Train the research model. Without a path, downloads the UCI Cleveland file.')
+    parser.add_argument('dataset', nargs='?', help='path to processed.cleveland.data')
+    args=parser.parse_args()
+    path = Path(args.dataset) if args.dataset else download(ROOT/'artifacts'/'processed.cleveland.data')
+    print(f'Training on {path}')
+    run(str(path))

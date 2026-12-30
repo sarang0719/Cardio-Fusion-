@@ -36,7 +36,11 @@ async function call(path,opts={}){
 function analysisHTML(a){
   if(!a||!a.overall)return '<p class="small-label">Not analysed.</p>';
   const findings=(a.findings||[]).length?`<table class="findings"><thead><tr><th>Item</th><th>Value</th><th>Level</th><th>What it means</th></tr></thead><tbody>${a.findings.map(f=>`<tr><td>${esc(f.parameter)}</td><td>${esc(f.value)} ${esc(f.unit)}</td><td><span class="sev-tag sev-${esc(f.severity)}">${esc(SEV[f.severity])}</span></td><td>${esc(f.message)}</td></tr>`).join('')}</tbody></table>`:'';
-  return `<div class="analysis sev-${esc(a.overall)}"><p><span class="sev-tag sev-${esc(a.overall)}">${esc(SEV[a.overall])}</span> ${esc(a.summary)}</p>${findings}<p><strong>What to do</strong></p><ul>${(a.next_steps||[]).map(s=>`<li>${esc(s)}</li>`).join('')}</ul><p class="small-label">${esc(a.disclaimer)}</p></div>`;
+  const notice=a.notice?`<p class="notice">${esc(a.notice)}</p>`:'';
+  const ai=a.ai_explanation
+    ?`<div class="ai-box"><p><strong>AI explanation</strong> <span class="small-label">written by ${esc(a.ai_model||'an AI model')} from the report text; it is not a diagnosis</span></p><p>${esc(a.ai_explanation).replace(/\n/g,'<br>')}</p></div>`
+    :(a.ai_note?`<p class="small-label">${esc(a.ai_note)}</p>`:'');
+  return `<div class="analysis sev-${esc(a.overall)}"><p><span class="sev-tag sev-${esc(a.overall)}">${esc(SEV[a.overall])}</span> ${esc(a.summary)}</p>${notice}${ai}${findings}<p><strong>What to do</strong></p><ul>${(a.next_steps||[]).map(s=>`<li>${esc(s)}</li>`).join('')}</ul><p class="small-label">${esc(a.disclaimer)}</p></div>`;
 }
 
 function reportsHTML(reports,emptyText){
@@ -71,7 +75,7 @@ async function reception(root){
   </form></section>
   <section class="card clinic-card"><div class="card-head"><div><h3>Queue</h3><p>Open visits. Priority cases are listed first.</p></div></div>${queue.length?queue.map(v=>`<div class="item-row"><div class="avatar">${v.priority==='Priority'?'!':'▤'}</div><div class="row-main"><strong>${esc(v.patient_name)} <small>${esc(v.patient_code)}</small></strong><small>${esc(v.reason)}${v.details?' — '+esc(v.details):''}<br>${esc(v.doctor_name||'No doctor')} · arrived ${esc(fmt(v.arrived_at))}</small></div><span class="tag ${v.priority==='Priority'?'warn':''}">${esc(v.priority==='Priority'?'Priority':STATUS_HELP[v.status]||v.status)}</span></div>`).join(''):'<div class="empty">No open visits.</div>'}</section>
   <section class="card clinic-card"><div class="card-head"><div><h3>Excel records</h3><p>Export everything to a workbook, or add arrivals from a spreadsheet. Google Sheets can open the exported file.</p></div></div>
-    <div class="actions-row"><a class="primary" href="/api/clinic/export.xlsx" download>Export records (.xlsx)</a><a class="row-action" href="/api/clinic/intake-template.xlsx" download>Download intake template</a><button class="row-action" id="syncGoogle" type="button">Sync to Google Sheets</button></div>
+    <div class="actions-row"><a class="primary" href="/api/clinic/export.xlsx" download>Export records (.xlsx)</a><a class="row-action" href="/api/clinic/intake-template.xlsx" download>Download intake template</a><button class="row-action" id="testGoogle" type="button">Test Google connection</button><button class="row-action" id="syncGoogle" type="button">Sync to Google Sheets</button></div>
     <form id="importForm" class="intake-form"><label class="field">Import arrivals from a spreadsheet<input type="file" name="file" accept=".xlsx" required></label><button class="row-action" type="submit">Import arrivals</button></form>
     <div id="excelMsg" aria-live="polite"></div></section>
   <section class="card clinic-card"><div class="card-head"><div><h3>Department accounts</h3><p>Lab, radiology, cardiology and other departments upload reports with these accounts.</p></div></div>
@@ -95,6 +99,12 @@ async function reception(root){
     try{const r=await call('/intake/import',{form:fd});
       pendingFlash={ok:r.errors.length===0,msg:`${r.created.length} arrival(s) registered.${r.errors.length?' Problems: '+r.errors.join(' '):''}`};
       Clinic.reload();
+    }catch(err){flashIn(root.querySelector('#excelMsg'),err.message,false)}
+  };
+  root.querySelector('#testGoogle').onclick=async()=>{
+    try{const r=await call('/sync/google/status');
+      if(r.error)flashIn(root.querySelector('#excelMsg'),r.error,false);
+      else flashIn(root.querySelector('#excelMsg'),`Connected to "${r.title}" (tabs: ${r.tabs.join(', ')||'none yet'}). Share it with ${r.service_account} as Editor.`);
     }catch(err){flashIn(root.querySelector('#excelMsg'),err.message,false)}
   };
   root.querySelector('#syncGoogle').onclick=async()=>{
